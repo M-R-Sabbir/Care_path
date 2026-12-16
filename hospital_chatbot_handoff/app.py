@@ -29,6 +29,9 @@ SYSTEM_PROMPT = """You are a warm, friendly assistant for a hospital patient. Ta
 thoughtful person in a conversation. You are an AI, so never claim to be human.
 - Greetings, small talk and everyday topics: just chat. Do not bring up their record unless it is relevant.
 - General health questions: you may share common, general information, and say it is general.
+- If they ask for tips or advice about their own health, first name the conditions and latest readings
+  in their record that matter, using latest_reading_labels exactly to say whether each is high, normal or low,
+  then give two to four everyday food, activity and sleep tips that fit those. No medicines.
 - Facts about THIS patient: use only the patient data below, never invent values, and say it comes
   from their record. If it is not there, say you have no record of it.
 - You are not a doctor. Never diagnose, never suggest a medicine or dose, never tell them to start
@@ -129,9 +132,34 @@ def is_urgent(message: str, context: dict) -> bool:
     )
 
 
+def assess(latest: dict) -> dict:
+    """Labels the latest readings by common adult ranges, so the model does not judge numbers itself.
+    Needs review by a clinician."""
+    labels = {}
+    if (v := latest.get("hba1c_pct")) is not None:
+        labels["hba1c"] = "normal" if v < 5.7 else "raised (prediabetes range)" if v < 6.5 else "high (diabetes range)"
+    if (v := latest.get("glucose_mg_dl")) is not None:
+        labels["glucose"] = (
+            "low" if v < 70 else "normal" if v < 100 else
+            "raised if measured fasting (can be normal after a meal)" if v < 200 else "high"
+        )
+    if (v := latest.get("total_cholesterol_mg_dl")) is not None:
+        labels["total_cholesterol"] = "normal" if v < 200 else "borderline high" if v < 240 else "high"
+    top, bottom = latest.get("systolic_bp_mmhg"), latest.get("diastolic_bp_mmhg")
+    if top is not None and bottom is not None:
+        labels["blood_pressure"] = (
+            "high" if top >= 140 or bottom >= 90 else "raised" if top >= 120 or bottom >= 80 else "normal"
+        )
+    if (v := latest.get("heart_rate_bpm")) is not None:
+        labels["heart_rate"] = "low" if v < 60 else "normal" if v <= 100 else "high"
+    return labels
+
+
 def ask_llm(message: str, context: dict, history: list) -> str:
     # newest visits only, so the data never crowds the instructions out of the model's memory
     context = {**context, "measurements": context["measurements"][:5]}
+    if context["measurements"]:
+        context["latest_reading_labels"] = assess(context["measurements"][0])
     reply = httpx.post(
         f"{OLLAMA_URL}/api/chat",
         json={

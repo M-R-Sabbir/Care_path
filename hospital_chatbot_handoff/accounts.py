@@ -1,6 +1,8 @@
-"""Patient logins. Only salted password hashes are stored, never passwords or health data.
+"""Patient logins.
 
-Create or reset a password (it is shown once):  python accounts.py P000001
+Full database: the password is in the patients.password column (see add_passwords.sql).
+Demo (USERS_FILE set): salted hashes in that file. Create or reset one (shown once):
+    USERS_FILE=demo_users.json python accounts.py P900001
 """
 
 import hashlib
@@ -10,6 +12,8 @@ import re
 import secrets
 import sys
 from pathlib import Path
+
+from connection import get_connection
 
 
 def users_file() -> Path:
@@ -39,7 +43,19 @@ def set_password(patient_id: str) -> str:
     return password
 
 
+def _stored_password(patient_id: str) -> str | None:
+    conn = get_connection(patient_id)  # row-level security: only this patient's row
+    try:
+        row = conn.execute("SELECT password FROM patients").fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
 def check_password(patient_id: str, password: str) -> bool:
+    if not os.environ.get("USERS_FILE"):
+        stored = _stored_password(patient_id)
+        return bool(stored) and secrets.compare_digest(password.encode(), stored.encode())
     user = _load().get(patient_id)
     # hash even for unknown IDs, so timing does not reveal which accounts exist
     given = _hash(password, user["salt"] if user else "00" * 16)

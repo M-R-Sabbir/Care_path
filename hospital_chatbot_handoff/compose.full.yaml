@@ -1,0 +1,8 @@
+# Serves the full dataset in this Mac's PostgreSQL instead of the three demo patients.
+# Dummy data only: with --profile share it is reachable from the internet. Start with: sh share_full.sh
+services:
+  app:
+    environment:
+      USERS_FILE: ""
+      DB_HOST: host.docker.internal
+      DB_PASSWORD: ${DB_PASSWORD:?run sh share_full.sh}

@@ -116,3 +116,9 @@ def test_critical_value_warns_once(monkeypatch):
     assert say("hello").startswith(backend.URGENT_NOTICE)
     assert not say("hello").startswith(backend.URGENT_NOTICE)
     assert say("chest pain").startswith(backend.URGENT_NOTICE)
+
+
+def test_reading_labels():
+    labels = backend.assess({"hba1c_pct": 6.0, "glucose_mg_dl": 130.0})
+    assert labels["hba1c"] == "raised (prediabetes range)"
+    assert labels["glucose"].startswith("raised")
