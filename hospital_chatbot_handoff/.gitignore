@@ -1,0 +1,6 @@
+*.sql
+.env
+venv/
+__pycache__/
+.pytest_cache/
+demo_users.json

@@ -1,0 +1,41 @@
+# Demo stack with made-up patients. The model runs in Ollama on the host.
+# Start: docker compose up --build -d     Stop: docker compose down
+name: carepath-demo
+services:
+  db:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM postgres:18-alpine
+        COPY --chmod=644 demo_db.sh /docker-entrypoint-initdb.d/
+    environment:
+      POSTGRES_DB: hospital_dw
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-demo-only-admin}
+      DB_PASSWORD: ${DEMO_DB_PASSWORD:-demo-only-reader}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "hospital_dw"]
+      interval: 3s
+      retries: 20
+  app:
+    build: .
+    environment:
+      USERS_FILE: /users.json
+      DB_HOST: db
+      DB_PASSWORD: ${DEMO_DB_PASSWORD:-demo-only-reader}
+      OLLAMA_URL: http://host.docker.internal:11434
+    volumes:
+      - ./demo_users.json:/users.json:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+  # Public link to this demo only: docker compose --profile share up -d
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["share"]
+    command: tunnel --no-autoupdate --url http://app:8000
+    depends_on:
+      - app

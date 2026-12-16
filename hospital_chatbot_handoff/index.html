@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CarePath · Patient guidance</title>
+<style>
+  :root { --ink:#10333a; --soft:#56757b; --teal:#0f766e; --line:#d7e7e6; --card:#fff; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; min-height:100vh; color:var(--ink); font:16px/1.55 system-ui,sans-serif;
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cpath d='M52 40h16v12h12v16H68v12H52V68H40V52h12z' fill='%230f766e' fill-opacity='.05'/%3E%3C/svg%3E"),
+      linear-gradient(160deg,#e6f6f3,#eef4fb 60%,#f7fafc); background-attachment:fixed; }
+  main { max-width:46rem; margin:0 auto; padding:1.25rem 1rem 3rem; }
+  header { display:flex; align-items:center; gap:.75rem; margin-bottom:1rem; }
+  header svg { width:44px; height:44px; flex:none; }
+  h1 { font-size:1.4rem; margin:0; }
+  header p { margin:0; color:var(--soft); font-size:.9rem; }
+  #logout { margin-left:auto; }
+  .notice { background:#fff7ed; border-left:4px solid #c2710c; border-radius:8px; padding:.6rem .9rem; font-size:.9rem; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:1.25rem; box-shadow:0 8px 24px #0f766e14; margin-top:1rem; }
+  h2 { font-size:1.05rem; margin:0 0 .75rem; }
+  form, .row { display:flex; gap:.5rem; flex-wrap:wrap; }
+  input { flex:1; min-width:10rem; font:inherit; color:inherit; padding:.65rem .9rem; border:1px solid var(--line); border-radius:999px; }
+  button { font:inherit; cursor:pointer; padding:.6rem 1.1rem; border-radius:999px; border:1px solid var(--teal); background:var(--teal); color:#fff; }
+  button.ghost { background:#fff; color:var(--teal); }
+  button:disabled { opacity:.5; cursor:wait; }
+  :focus-visible { outline:3px solid #2563eb; outline-offset:2px; }
+  #cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.6rem; margin-top:1rem; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.7rem .9rem; cursor:pointer; text-align:left; color:var(--ink); }
+  .stat span { display:block; color:var(--soft); font-size:.8rem; }
+  .stat b { font-size:1.3rem; }
+  #log { display:flex; flex-direction:column; gap:.6rem; max-height:26rem; overflow-y:auto; margin-bottom:.9rem; }
+  .msg { white-space:pre-wrap; max-width:85%; padding:.65rem .9rem; border-radius:16px; background:#eef6f5; align-self:flex-start; }
+  .msg.you { align-self:flex-end; background:var(--teal); color:#fff; }
+  .msg.urgent { background:#fef2f2; border:2px solid #b91c1c; }
+  .msg.typing { color:var(--soft); animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity:.4; } }
+  @media (prefers-reduced-motion:reduce) { .msg.typing { animation:none; } }
+  #chips { margin-bottom:.75rem; }
+  #chips button { font-size:.85rem; padding:.35rem .8rem; }
+  #error { color:#b91c1c; min-height:1.5em; margin:.6rem 0 0; }
+</style>
+<main>
+  <header>
+    <svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="12" fill="#0f766e"/><path d="M7 23h8l4-10 6 19 4-9h8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><h1>CarePath</h1><p>Understand your own health record</p></div>
+    <button id="logout" class="ghost" hidden>Log out</button>
+  </header>
+  <p class="notice">This is guidance, not medical advice. In an emergency, contact your doctor or go to the hospital now.</p>
+
+  <section id="login" class="panel">
+    <h2>Log in</h2>
+    <form id="signin">
+      <input id="pid" placeholder="Patient ID, e.g. P000001" aria-label="Patient ID" required autocomplete="username">
+      <input id="password" type="password" placeholder="Password" aria-label="Password" required autocomplete="current-password">
+      <button>Log in</button>
+    </form>
+  </section>
+
+  <div id="home" hidden>
+    <div id="cards"></div>
+    <section class="panel">
+      <h2>Chat</h2>
+      <div id="log" aria-live="polite"></div>
+      <div id="chips" class="row">
+        <button type="button" class="ghost">Explain my latest results</button>
+        <button type="button" class="ghost">Is my blood pressure okay?</button>
+        <button type="button" class="ghost">What should I ask my doctor?</button>
+      </div>
+      <form id="chat">
+        <input id="message" placeholder="Say anything" aria-label="Your message" required maxlength="2000" autocomplete="off">
+        <button>Send</button>
+      </form>
+    </section>
+  </div>
+  <p id="error" role="alert"></p>
+</main>
+
+<script>
+  let token = null; // kept in memory only; closing the tab logs out
+  const $ = (id) => document.getElementById(id);
+
+  async function api(url, body) {
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    const r = await fetch(url, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
+    const data = await r.json();
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Please check what you typed");
+    return data;
+  }
+  async function run(button, task) {
+    $("error").textContent = "";
+    button.disabled = true;
+    try { await task(); } catch (error) { $("error").textContent = error.message; }
+    button.disabled = false;
+  }
+  const on = (id, task) => $(id).addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(event.target.querySelector("button"), task);
+  });
+  function bubble(text, kind = "") {
+    const p = document.createElement("div");
+    p.className = "msg " + kind;
+    p.textContent = text;
+    $("log").append(p);
+    p.scrollIntoView({ block: "nearest" });
+    return p;
+  }
+  function ask(text) {
+    $("message").value = text;
+    $("chat").requestSubmit();
+  }
+
+  async function enter(newToken) {
+    token = newToken;
+    const { profile, measurements } = await api("/me");
+    const m = measurements[0] || {};
+    const has = (v) => v !== undefined;
+    const stats = [
+      ["Blood pressure", has(m.systolic_bp_mmhg) && has(m.diastolic_bp_mmhg) && `${m.systolic_bp_mmhg}/${m.diastolic_bp_mmhg}`, "mmHg"],
+      ["Glucose", m.glucose_mg_dl, "mg/dL"],
+      ["HbA1c", m.hba1c_pct, "%"],
+      ["Total cholesterol", m.total_cholesterol_mg_dl, "mg/dL"],
+      ["Heart rate", m.heart_rate_bpm, "bpm"],
+      ["BMI", m.bmi, ""],
+    ];
+    for (const [name, value, unit] of stats) {
+      if (value === undefined || value === false) continue;
+      const card = document.createElement("button");
+      card.className = "stat";
+      const label = document.createElement("span");
+      label.textContent = name;
+      const number = document.createElement("b");
+      number.textContent = value;
+      card.append(label, number, " " + unit);
+      card.onclick = () => ask(`Explain my ${name.toLowerCase()} from my record.`);
+      $("cards").append(card);
+    }
+    $("login").hidden = true;
+    $("home").hidden = $("logout").hidden = false;
+    bubble(`Hello. You are logged in as ${profile.patient_id}. How are you today? You can chat with me, or tap a card to talk about your record.`);
+  }
+
+  // reloading drops the token and everything on screen
+  $("logout").onclick = async () => {
+    try { await api("/logout", {}); } finally { location.reload(); }
+  };
+  $("chips").onclick = (event) => { if (event.target.matches("button")) ask(event.target.textContent); };
+  on("signin", async () => {
+    const { token } = await api("/login", { patient_id: $("pid").value.trim(), password: $("password").value });
+    $("password").value = "";
+    await enter(token);
+  });
+  on("chat", async () => {
+    const message = $("message").value;
+    bubble(message, "you");
+    $("message").value = "";
+    const waiting = bubble("Typing…", "typing");
+    try {
+      const { answer } = await api("/chat", { message });
+      bubble(answer, answer.startsWith("Please contact your doctor or go") ? "urgent" : "");
+    } finally { waiting.remove(); }
+  });
+</script>
+</html>
