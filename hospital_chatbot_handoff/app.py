@@ -32,6 +32,9 @@ thoughtful person in a conversation. You are an AI, so never claim to be human.
 - If they ask for tips or advice about their own health, first name the conditions and latest readings
   in their record that matter, using latest_reading_labels exactly to say whether each is high, normal or low,
   then give two to four everyday food, activity and sleep tips that fit those. No medicines.
+- Readings without a label in latest_reading_labels: give the number and its date, but do not say
+  whether it is high or low.
+- Each measurement has a visit_date. Say which visit a value comes from, and the newest visit is first.
 - Facts about THIS patient: use only the patient data below, never invent values, and say it comes
   from their record. If it is not there, say you have no record of it.
 - You are not a doctor. Never diagnose, never suggest a medicine or dose, never tell them to start
@@ -127,6 +130,7 @@ def is_urgent(message: str, context: dict) -> bool:
     return bool(
         URGENT_WORDS.search(message)
         or latest.get("systolic_bp_mmhg", 0) >= 180
+        or latest.get("blood_pressure_mmhg", 0) >= 180  # heart records: top number only
         or latest.get("diastolic_bp_mmhg", 0) >= 120
         or (glucose is not None and (glucose >= 300 or glucose < 70))
     )
@@ -145,13 +149,42 @@ def assess(latest: dict) -> dict:
         )
     if (v := latest.get("total_cholesterol_mg_dl")) is not None:
         labels["total_cholesterol"] = "normal" if v < 200 else "borderline high" if v < 240 else "high"
+    if (v := latest.get("triglycerides_mg_dl")) is not None:
+        labels["triglycerides"] = "normal" if v < 150 else "borderline high" if v < 200 else "high" if v < 500 else "very high"
+    if (v := latest.get("ldl_mg_dl")) is not None:
+        labels["ldl"] = (
+            "optimal" if v < 100 else "near optimal" if v < 130 else "borderline high" if v < 160
+            else "high" if v < 190 else "very high"
+        )
+    if (v := latest.get("hdl_mg_dl")) is not None:
+        labels["hdl"] = "low (HDL is the good cholesterol, higher is better)" if v < 40 else "normal"
     top, bottom = latest.get("systolic_bp_mmhg"), latest.get("diastolic_bp_mmhg")
-    if top is not None and bottom is not None:
+    if top is None and bottom is None:
+        top = latest.get("blood_pressure_mmhg")  # heart records hold only the top number
+    if top is not None or bottom is not None:
+        top, bottom = top or 0, bottom or 0
         labels["blood_pressure"] = (
             "high" if top >= 140 or bottom >= 90 else "raised" if top >= 120 or bottom >= 80 else "normal"
         )
     if (v := latest.get("heart_rate_bpm")) is not None:
         labels["heart_rate"] = "low" if v < 60 else "normal" if v <= 100 else "high"
+    if (v := latest.get("bmi")) is not None:
+        labels["bmi"] = "underweight" if v < 18.5 else "healthy" if v < 25 else "overweight" if v < 30 else "obese"
+    if (v := latest.get("crp_mg_l")) is not None:
+        labels["crp"] = "normal" if v < 3 else "raised" if v < 10 else "high"
+    if (v := latest.get("homocysteine_umol_l")) is not None:
+        labels["homocysteine"] = "normal" if v <= 15 else "raised"
+    if (v := latest.get("sleep_hours")) is not None:
+        labels["sleep"] = "less than the 7 to 9 hours adults need" if v < 7 else "normal" if v <= 9 else "more than usual"
+    # lifestyle answers recorded as words: pass them on as they are, so the model does not guess
+    for key, name in (("physical_activity", "physical activity"), ("stress_level", "stress"),
+                      ("sugar_consumption", "sugar intake"), ("smoking_status", "smoking")):
+        if (v := latest.get(key)) is not None:
+            labels[key] = f"{name}: {v.lower()} (as recorded)"
+    # the dataset gives no unit for these, so there is nothing to compare them with
+    for key in ("alcohol_intake", "salt_intake"):
+        if latest.get(key) is not None:
+            labels[key] = "no unit or reference range recorded: give the bare number with no unit, never call it high, low or normal"
     return labels
 
 

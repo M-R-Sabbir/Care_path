@@ -16,7 +16,7 @@ The next piece of work is the FastAPI chat backend (login, `/chat` endpoint, LLM
 
 | File | Purpose |
 |---|---|
-| `hospital_dw_full.sql` | Full dump of the `hospital_dw` database (structure, data, indexes, row-level security policies, grants) |
+| `synthetic_dataset_hospital_dw.sql` (in `../airc_updated dataset/`) | Full dump of the `hospital_dw` database (structure, data, indexes, row-level security policies, grants) |
 | `connection.py` | `get_connection(patient_id)`: opens a connection as the read-only role `chatbot_ro` and sets the patient for that connection |
 | `tools.py` | `get_patient_profile`, `get_health_measurements`, and `get_patient_context(patient_id)` which returns both together |
 | `test_isolation.py` | Five pytest tests that prove the security behaviour |
@@ -25,10 +25,28 @@ The next piece of work is the FastAPI chat backend (login, `/chat` endpoint, LLM
 
 ## What the database contains
 
-- Database `hospital_dw`, tables `patients` and `health_measurements` (278,701 rows each; one measurement row per patient at the moment). `patient_id` is TEXT, for example `P000001`.
+- Database `hospital_dw`, loaded from `synthetic_dataset_hospital_dw.sql` (dumped 2026-12-17). `patient_id` is TEXT, for example `P000001`.
+- `patients`: 278,701 rows. Profile (age, gender, education, employment, family history), condition flags and `source_dataset` (`diabetes` 93,844, `hypertension` 174,982, `heart` 9,875). A `password` column is added after loading by `add_passwords.sql`.
+- `health_measurements`: 278,728 visits, each with a `visit_date` (2025-01 to 2026-12). Most patients have one visit; a few have several (for example `P017558`). `get_health_measurements` returns the newest visit first.
+- Which readings are filled depends on `source_dataset`; empty fields are dropped before they reach the model:
+  - diabetes: BMI, smoking, HbA1c, glucose
+  - heart: BMI, smoking, glucose, total cholesterol, triglycerides, a single blood pressure value (`blood_pressure_mmhg`, the top number), CRP, homocysteine, sleep, activity, stress, sugar intake
+  - hypertension: BMI, smoking, glucose, full lipid panel, systolic/diastolic blood pressure, heart rate, sleep, activity, stress, alcohol and salt intake (no unit in the source, so these are never labelled high or low)
 - Read-only role `chatbot_ro`: SELECT only on those two tables, `default_transaction_read_only = on`, `statement_timeout = 5s`.
 - Row-Level Security on both tables. The policy only shows rows where `patient_id` equals the setting `app.patient_id`. If the setting is missing, no rows are returned.
-- Index on `health_measurements(patient_id)`.
+- Indexes on `health_measurements(patient_id)` and `(patient_id, visit_date)`.
+- Reading labels in `app.py` (`assess`) use common adult ranges. Some patients in the diabetes source are children, so these labels need clinician review before real use.
+
+### Loading a new dump over an existing database
+
+Load into a staging database, add passwords, then swap, so the running database is never half-loaded:
+
+```
+psql -d postgres -c "CREATE DATABASE hospital_dw_new;"
+psql -d hospital_dw_new -f synthetic_dataset_hospital_dw.sql
+psql -d hospital_dw_new -f add_passwords.sql
+psql -d postgres -c "ALTER DATABASE hospital_dw RENAME TO hospital_dw_old;" -c "ALTER DATABASE hospital_dw_new RENAME TO hospital_dw;"
+```
 
 ## Setup on a new machine (Windows)
 
@@ -38,7 +56,8 @@ The next piece of work is the FastAPI chat backend (login, `/chat` endpoint, LLM
 ```
 psql -U postgres -c "CREATE ROLE chatbot_ro LOGIN PASSWORD 'choose_a_password';"
 psql -U postgres -c "CREATE DATABASE hospital_dw;"
-psql -U postgres -d hospital_dw -f hospital_dw_full.sql
+psql -U postgres -d hospital_dw -f synthetic_dataset_hospital_dw.sql
+psql -U postgres -d hospital_dw -f add_passwords.sql
 psql -U postgres -d hospital_dw -c "ALTER ROLE chatbot_ro SET default_transaction_read_only = on;"
 psql -U postgres -d hospital_dw -c "ALTER ROLE chatbot_ro SET statement_timeout = '5s';"
 ```
@@ -62,7 +81,7 @@ $env:DB_PASSWORD = "the_password_you_chose"
 pytest -v
 ```
 
-`5 passed` means the database, the role and the security rules are working on your machine.
+`21 passed` means the database, the role and the security rules are working on your machine.
 
 ## How to use the data layer from FastAPI
 
@@ -104,4 +123,4 @@ If the data needed to answer is missing, say that no record was found.
 
 ## Handling of the data
 
-`hospital_dw_full.sql` contains the full dataset. Share it only with people allowed to see it, keep it out of git and public folders, and delete copies when work is finished.
+`synthetic_dataset_hospital_dw.sql` contains the full dataset. Share it only with people allowed to see it, keep it out of git and public folders, and delete copies when work is finished.

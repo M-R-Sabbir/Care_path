@@ -117,13 +117,22 @@
     const { profile, measurements } = await api("/me");
     const m = measurements[0] || {};
     const has = (v) => v !== undefined;
+    // each source dataset fills different fields; cards without a value are skipped
+    const bp = has(m.systolic_bp_mmhg) && has(m.diastolic_bp_mmhg)
+      ? `${m.systolic_bp_mmhg}/${m.diastolic_bp_mmhg}` : m.blood_pressure_mmhg;
     const stats = [
-      ["Blood pressure", has(m.systolic_bp_mmhg) && has(m.diastolic_bp_mmhg) && `${m.systolic_bp_mmhg}/${m.diastolic_bp_mmhg}`, "mmHg"],
+      ["Blood pressure", bp, "mmHg"],
       ["Glucose", m.glucose_mg_dl, "mg/dL"],
       ["HbA1c", m.hba1c_pct, "%"],
       ["Total cholesterol", m.total_cholesterol_mg_dl, "mg/dL"],
+      ["LDL cholesterol", m.ldl_mg_dl, "mg/dL"],
+      ["HDL cholesterol", m.hdl_mg_dl, "mg/dL"],
+      ["Triglycerides", m.triglycerides_mg_dl, "mg/dL"],
+      ["CRP", m.crp_mg_l, "mg/L"],
+      ["Homocysteine", m.homocysteine_umol_l, "µmol/L"],
       ["Heart rate", m.heart_rate_bpm, "bpm"],
-      ["BMI", m.bmi, ""],
+      ["BMI", m.bmi, m.bmi_category || ""],
+      ["Sleep", m.sleep_hours, "hours"],
     ];
     for (const [name, value, unit] of stats) {
       if (value === undefined || value === false) continue;
@@ -139,7 +148,8 @@
     }
     $("login").hidden = true;
     $("home").hidden = $("logout").hidden = false;
-    bubble(`Hello. You are logged in as ${profile.patient_id}. How are you today? You can chat with me, or tap a card to talk about your record.`);
+    const visit = m.visit_date ? ` The cards show your latest visit, on ${m.visit_date}.` : "";
+    bubble(`Hello. You are logged in as ${profile.patient_id}.${visit} How are you today? You can chat with me, or tap a card to talk about your record.`);
   }
 
   // reloading drops the token and everything on screen

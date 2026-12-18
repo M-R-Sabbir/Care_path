@@ -122,3 +122,17 @@ def test_reading_labels():
     labels = backend.assess({"hba1c_pct": 6.0, "glucose_mg_dl": 130.0})
     assert labels["hba1c"] == "raised (prediabetes range)"
     assert labels["glucose"].startswith("raised")
+
+
+def test_labels_for_new_readings():
+    labels = backend.assess({"triglycerides_mg_dl": 210.0, "ldl_mg_dl": 95.0, "hdl_mg_dl": 35.0,
+                             "crp_mg_l": 11.0, "bmi": 27.0, "sleep_hours": 5.5, "physical_activity": "Low"})
+    assert labels["physical_activity"] == "physical activity: low (as recorded)"
+    assert labels["triglycerides"] == "high" and labels["ldl"] == "optimal"
+    assert labels["hdl"].startswith("low") and labels["crp"] == "high"
+    assert labels["bmi"] == "overweight" and labels["sleep"].startswith("less")
+
+
+def test_single_blood_pressure_value():
+    assert backend.assess({"blood_pressure_mmhg": 150.0})["blood_pressure"] == "high"
+    assert backend.is_urgent("hi", {"measurements": [{"blood_pressure_mmhg": 180.0}]})

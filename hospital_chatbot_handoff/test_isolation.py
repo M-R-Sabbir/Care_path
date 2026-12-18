@@ -29,3 +29,14 @@ def test_write_is_blocked():
     with pytest.raises(psycopg.Error):
         conn.execute("DELETE FROM patients")
     conn.close()
+
+def test_visits_newest_first_and_json_ready():
+    import json
+    ctx = get_patient_context("P017558")  # a patient with several visits
+    dates = [m["visit_date"] for m in ctx["measurements"]]
+    assert len(dates) > 1 and dates == sorted(dates, reverse=True)
+    json.dumps(ctx)  # the context is sent to the model as JSON
+
+
+def test_password_never_in_context():
+    assert "password" not in get_patient_context("P000001")["profile"]
